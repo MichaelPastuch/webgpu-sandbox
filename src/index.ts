@@ -8,7 +8,7 @@ document.addEventListener("DOMContentLoaded", () => {
 		throw Error("Unable to mount application to #main");
 	}
 
-	const DEBUG = true;
+	const DEBUG = window.location.hash === "#debug";
 	const WIDTH = 1024;
 	const HEIGHT = 768;
 
