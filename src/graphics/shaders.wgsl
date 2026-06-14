@@ -24,8 +24,21 @@ struct Model {
 struct VertexOut {
 	@builtin(position) fragment: vec4f,
 	@location(0) position: vec4f,
-	@location(1) normal: vec4f,
+	@location(1) normal: vec3f,
 	@location(2) color: vec3f
+}
+
+const noiseFract = 252.0 / 255.0;
+const noiseScale = (1.0 - noiseFract) * 2.0;
+
+// Scaled noise for given fragment xy position
+fn noise(frag2d: vec2f) -> f32 {
+	return noiseFract + noiseScale * rand(frag2d.xy * 0.67);
+}
+
+// Could also just use green
+fn getLum(color: vec3f) -> f32 {
+	return dot(color, vec3f(0.2126729, 0.7151522, 0.0721750));
 }
 
 @vertex
@@ -38,8 +51,7 @@ fn vertexShader(
 	return VertexOut(
 		modelPosition * view.viewProj,
 		modelPosition,
-		// Transform normal into view space
-		vec4f((normal * model.normal) * view.normal, 1),
+		(normal * model.normal) * view.normal,
 		color
 	);
 }
@@ -49,7 +61,7 @@ struct FragmentOut {
 	@location(1) color: vec4f
 }
 
-// TODO Pack these values in the gBuffer, normal and colour have spare w components
+// TODO Pack these values in the gBuffer?
 const modelDiffuse = 1.0;
 const modelSpecular = 1.0;
 const modelShininess = 16.0;
@@ -58,13 +70,14 @@ const modelShininess = 16.0;
 fn fragmentShader(
 	@builtin(position) fragment: vec4f,
 	@location(0) position: vec4f,
-	@location(1) normal: vec4f,
+	@location(1) normal: vec3f,
 	@location(2) color: vec3f
 ) -> FragmentOut {
 	return FragmentOut(
-		// TODO Can we store normal as view space adjustments relative to origin?
-		normal,
-		vec4(color, 1)
+		// TODO Better pack normal unit vector
+		vec4f(normalize(normal * noise(vec2f(fragment.xy))), 1),
+		// Pack luminance in alpha, or compute during post pass?
+		vec4(color, getLum(color))
 	);
 }
 
@@ -119,14 +132,17 @@ fn surfacePos(clipX: f32, clipY: f32, depth: f32) -> vec3f {
 	return invProjPos.xyz / invProjPos.w;
 }
 
+const attenDiscard = 2.0 / 255.0;
 fn attenuation(distance: f32, factors: vec3f) -> f32 {
 	let attenuation = 1.0 / (
 		factors.x +
 		factors.y * distance +
 		factors.z * (distance * distance)
 	);
-	// Ignore very low attenuation (when less than ~1/255)
-	return step(0.004, attenuation) * attenuation;
+	if (attenuation < attenDiscard) {
+		discard;
+	}
+	return attenuation;
 }
 
 fn diffuse(lightDir: vec3f, surfaceNormal: vec3f) -> f32 {
@@ -146,17 +162,16 @@ fn directionalLightFragment(
 	let tex = vec2u(fragment.xy);
 	let depth = textureLoad(depthTexture, tex, 0);
 	let surfacePos = surfacePos(position.x, position.y, depth);
-	let surfaceNormal = normalize(textureLoad(gNormal, tex, 0).xyz);
-	let albedo = textureLoad(gColor, tex, 0);
 
 	// TODO light direction in view space
 	let lightDir = normalize(light.position.xyz);
 
+	let surfaceNormal = textureLoad(gNormal, tex, 0).xyz;
 	let light = (
 		modelDiffuse * diffuse(lightDir, surfaceNormal) +
 		modelSpecular * specular(lightDir, surfaceNormal, normalize(-surfacePos.xyz), modelShininess)
 	) * light.color;
-	return vec4(light * albedo.xyz, 1);
+	return vec4(light * textureLoad(gColor, tex, 0).xyz, 1);
 }
 
 @fragment
@@ -167,22 +182,24 @@ fn pointLightFragment(
 	let tex = vec2u(fragment.xy);
 	let depth = textureLoad(depthTexture, tex, 0);
 	let surfacePos = surfacePos(position.x, position.y, depth);
-	let surfaceNormal = normalize(textureLoad(gNormal, tex, 0).xyz);
-	let albedo = textureLoad(gColor, tex, 0);
 
 	let lightVec = light.viewPosition.xyz - surfacePos.xyz;
 	let distance = length(lightVec);
 	let lightDir = lightVec / distance;
 
-	let light = (
+	let atten = attenuation(distance, light.attenuation);
+	let surfaceNormal = textureLoad(gNormal, tex, 0).xyz;
+	let light = atten * (
 		modelDiffuse * diffuse(lightDir, surfaceNormal) +
 		modelSpecular * specular(lightDir, surfaceNormal, normalize(-surfacePos.xyz), modelShininess)
-	) * attenuation(distance, light.attenuation) * light.color;
-	return vec4(light * albedo.xyz, 1);
+	) * light.color;
+	return vec4(light * textureLoad(gColor, tex, 0).xyz, 1);
 }
 
 // Post shaders and bindings
 @group(0) @binding(0) var colorTexture: texture_2d<f32>;
+// gColor again
+@group(0) @binding(2) var lumTexture: texture_2d<f32>;
 
 // const gamma = 2.2;
 const gamma = 1.4;
@@ -199,12 +216,39 @@ fn rand(input: vec2f) -> f32 {
 	return fract(sin(dot(input, vec2f(41.833, 97.9797))) * 159233.67567);
 }
 
-const noiseFract = 252.0 / 255.0;
-const noiseScale = (1.0 - noiseFract) * 2.0;
+// FXAA - https://catlikecoding.com/unity/tutorials/advanced-rendering/fxaa/
+// Implemented up to section 3.3
 
-// Scaled noise for given fragment xy position
-fn noise(frag2d: vec2f) -> f32 {
-	return noiseFract + noiseScale * rand(frag2d.xy * 0.67);
+// Higher quality with lower thresholds
+const fxaaRangeThreshold = 0.0833;
+// const fxaaRangeThreshold = 0.0625;
+const fxaaRelativeThreshold = 0.166;
+// const fxaaRelativeThreshold = 0.125;
+
+struct Lum {
+	m: f32, n: f32, e: f32, s: f32, w: f32,
+	min: f32, max: f32, range: f32
+}
+const north = vec2u(0, 1);
+const east = vec2u(1, 0);
+fn sampleLum(frag2d: vec2u) -> Lum {
+	var lum = Lum(
+		textureLoad(lumTexture, frag2d, 0).w,
+		textureLoad(lumTexture, frag2d + north, 0).w,
+		textureLoad(lumTexture, frag2d + east, 0).w,
+		textureLoad(lumTexture, frag2d - north, 0).w,
+		textureLoad(lumTexture, frag2d - east, 0).w,
+		// getLum(textureLoad(colorTexture, frag2d, 0).xyz),
+		// getLum(textureLoad(colorTexture, frag2d + north, 0).xyz),
+		// getLum(textureLoad(colorTexture, frag2d + east, 0).xyz),
+		// getLum(textureLoad(colorTexture, frag2d - north, 0).xyz),
+		// getLum(textureLoad(colorTexture, frag2d - east, 0).xyz),
+		0, 0, 0
+	);
+	lum.min = min(lum.m, min(lum.n, min(lum.e, min(lum.s, lum.w))));
+	lum.max = max(lum.m, max(lum.n, max(lum.e, max(lum.s, lum.w))));
+	lum.range = lum.max - lum.min;
+	return lum;
 }
 
 @fragment
@@ -212,10 +256,18 @@ fn postFragment(
 	@builtin(position) fragment: vec4f,
 	@location(0) position: vec4f
 ) -> @location(0) vec4f {
-	return vec4(
-		vignette(position.x, position.y) *
-		noise(fragment.xy) *
-		gammaCorrection(textureLoad(colorTexture, vec2u(fragment.xy), 0).xyz),
-		1
-	);
+	let tex = vec2u(fragment.xy);
+	let color = textureLoad(colorTexture, tex, 0).xyz;
+
+	// let sample = sampleLum(tex);
+	// if (sample.range > max(fxaaRangeThreshold, sample.max * fxaaRelativeThreshold)) {
+	// 	return vec4f(1, sample.range, sample.range, 1);
+	// } else {
+		return vec4(
+			vignette(position.x, position.y) *
+			noise(fragment.xy) *
+			gammaCorrection(color),
+			1
+		);
+	// }
 }

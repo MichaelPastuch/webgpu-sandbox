@@ -41,7 +41,6 @@ export class Graphics {
 	private readonly gBufferNormalFormat = "rgba16float";
 	private gBufferNormal!: IGpuTexture;
 	private gBufferColor!: IGpuTexture;
-	// private readonly postColorFormat = "rgba16float";
 	private readonly postColorFormat = "rgb10a2unorm";
 	private postColor!: IGpuTexture;
 
@@ -180,6 +179,10 @@ export class Graphics {
 		this.postBindGroupLayout = this.device.createBindGroupLayout({
 			entries: [{
 				binding: 0,
+				visibility: GPUShaderStage.FRAGMENT,
+				texture: { sampleType: "unfilterable-float" }
+			}, {
+				binding: 2,
 				visibility: GPUShaderStage.FRAGMENT,
 				texture: { sampleType: "unfilterable-float" }
 			}]
@@ -456,7 +459,10 @@ export class Graphics {
 				entries: [{
 					binding: 0,
 					resource: this.postColor
-				},]
+				}, {
+					binding: 2,
+					resource: this.gBufferColor
+				}]
 			});
 		}
 	}
