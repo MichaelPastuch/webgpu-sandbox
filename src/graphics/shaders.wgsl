@@ -199,7 +199,7 @@ fn rand(input: vec2f) -> f32 {
 	return fract(sin(dot(input, vec2f(41.833, 97.9797))) * 159233.67567);
 }
 
-const noiseFract = 0.99;
+const noiseFract = 252.0 / 255.0;
 const noiseScale = (1.0 - noiseFract) * 2.0;
 
 // Scaled noise for given fragment xy position

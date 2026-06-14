@@ -68,6 +68,8 @@ export interface IGpuTextureDescriptor {
 	"stencil8" | "depth16unorm" | "depth24plus" | "depth24plus-stencil8" | "depth32float" |
 	// Common
 	"rgba8uint" | "rgba8sint" | "rgba8unorm" | "bgra8unorm" |
+	// Packed
+	"rgb10a2unorm" |
 	// Float
 	"rgba16float" | "rgba32float"
 	// Subject to dimension

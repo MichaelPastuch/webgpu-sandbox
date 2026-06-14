@@ -41,6 +41,8 @@ export class Graphics {
 	private readonly gBufferNormalFormat = "rgba16float";
 	private gBufferNormal!: IGpuTexture;
 	private gBufferColor!: IGpuTexture;
+	// private readonly postColorFormat = "rgba16float";
+	private readonly postColorFormat = "rgb10a2unorm";
 	private postColor!: IGpuTexture;
 
 	readonly #ambientBuffer: IGpuBuffer;
@@ -444,7 +446,7 @@ export class Graphics {
 			// Rebuild post process
 			this.postColor?.destroy();
 			this.postColor = this.device.createTexture({
-				format: this.format,
+				format: this.postColorFormat,
 				size,
 				usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
 			});
