@@ -25,3 +25,11 @@ Best practices when rendering many objects:
 Quaternion rotations:
 
 [Rotation Quaternions, and How to Use Them](https://danceswithcode.net/engineeringnotes/quaternions/quaternions.html)
+
+Post processing & tricks:
+
+[Nvidia - FXAA](https://catlikecoding.com/unity/tutorials/advanced-rendering/fxaa/)
+
+[Valve - VR & aliasing problems](https://gdcvault.com/play/1021771) - Aliasing at around 29:00
+
+[Survey of Efficient Representations for Independent Unit Vectors](https://jcgt.org/published/0003/02/01/)
