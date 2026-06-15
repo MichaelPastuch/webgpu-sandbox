@@ -216,33 +216,33 @@ fn rand(input: vec2f) -> f32 {
 	return fract(sin(dot(input, vec2f(41.833, 97.9797))) * 159233.67567);
 }
 
-// FXAA - https://catlikecoding.com/unity/tutorials/advanced-rendering/fxaa/
-// Implemented up to section 3.3
-
 // Higher quality with lower thresholds
 const fxaaRangeThreshold = 0.0833;
 // const fxaaRangeThreshold = 0.0625;
 const fxaaRelativeThreshold = 0.166;
 // const fxaaRelativeThreshold = 0.125;
 
+const north = vec2u(0, 1);
+const east = vec2u(1, 0);
+
+fn loadLum(tex: vec2u) -> f32 {
+	// return textureLoad(lumTexture, tex, 0).w;
+	// return sqrt(getLum(textureLoad(colorTexture, tex, 0).xyz));
+	return getLum(textureLoad(colorTexture, tex, 0).xyz);
+}
+
+// Adjacent
 struct Lum {
 	m: f32, n: f32, e: f32, s: f32, w: f32,
 	min: f32, max: f32, range: f32
 }
-const north = vec2u(0, 1);
-const east = vec2u(1, 0);
-fn sampleLum(frag2d: vec2u) -> Lum {
+fn sampleLum(color: vec3f, tex: vec2u) -> Lum {
 	var lum = Lum(
-		textureLoad(lumTexture, frag2d, 0).w,
-		textureLoad(lumTexture, frag2d + north, 0).w,
-		textureLoad(lumTexture, frag2d + east, 0).w,
-		textureLoad(lumTexture, frag2d - north, 0).w,
-		textureLoad(lumTexture, frag2d - east, 0).w,
-		// getLum(textureLoad(colorTexture, frag2d, 0).xyz),
-		// getLum(textureLoad(colorTexture, frag2d + north, 0).xyz),
-		// getLum(textureLoad(colorTexture, frag2d + east, 0).xyz),
-		// getLum(textureLoad(colorTexture, frag2d - north, 0).xyz),
-		// getLum(textureLoad(colorTexture, frag2d - east, 0).xyz),
+		getLum(color),
+		loadLum(tex + north),
+		loadLum(tex + east),
+		loadLum(tex - north),
+		loadLum(tex - east),
 		0, 0, 0
 	);
 	lum.min = min(lum.m, min(lum.n, min(lum.e, min(lum.s, lum.w))));
@@ -251,23 +251,98 @@ fn sampleLum(frag2d: vec2u) -> Lum {
 	return lum;
 }
 
+// Diagonal
+struct LumDiag {
+	ne: f32, se: f32, sw: f32, nw: f32
+}
+fn sampleLumDiag(tex: vec2u) -> LumDiag {
+	return LumDiag(
+		loadLum(tex + north + east),
+		loadLum(tex - north + east),
+		loadLum(tex - north - east),
+		loadLum(tex + north - east)
+	);
+}
+
+// Prioritise adjacent fragments over diagonal fragments
+fn blendFactor(adj: Lum, dia: LumDiag) -> f32 {
+	let avg = (
+		2 * (adj.n + adj.e + adj.s + adj.w)
+		+ dia.ne + dia.se + dia.sw + dia.nw
+	) / 12.0;
+	// let factor = smoothstep(0, 1, saturate(abs(avg - adj.m) / adj.range));
+	let factor = smoothstep(0, 1, abs(avg - adj.m) / adj.range);
+	return factor * factor;
+}
+
+struct Edge {
+	horizontal: bool, positive: bool
+}
+fn horizontal(adj: Lum, dia: LumDiag) -> bool {
+	let horizontal =
+		2.0 * abs(adj.n + adj.s - 2.0 * adj.m) +
+		abs(dia.ne + dia.se - 2.0 * adj.e) +
+		abs(dia.nw + dia.sw - 2.0 * adj.w);
+	let vertical =
+		2.0 * abs(adj.e + adj.w - 2.0 * adj.m) +
+		abs(dia.ne + dia.nw - 2.0 * adj.n) +
+		abs(dia.se + dia.sw - 2.0 * adj.s);
+	return horizontal >= vertical;
+}
+
+fn fxaaColor(tex: vec2u) -> vec3f {
+	let color = textureLoad(colorTexture, tex, 0).xyz;
+	let adj = sampleLum(color, tex);
+	if (adj.range < max(fxaaRangeThreshold, adj.max * fxaaRelativeThreshold)) {
+		return color;
+	}
+	let dia = sampleLumDiag(tex);
+	var edge = Edge(
+		horizontal(adj, dia),
+		true
+	);
+	var lumaP: f32;
+	var lumaN: f32;
+	if (edge.horizontal) {
+		lumaP = adj.n;
+		lumaN = adj.s;
+	} else {
+		lumaP = adj.e;
+		lumaN = adj.w;
+	}
+	edge.positive = (abs(lumaP - adj.m) > abs(lumaN - adj.m));
+	// TODO 3.1 Edge Luma
+	var blendColor: vec3f;
+	if (edge.horizontal) {
+		if (edge.positive) {
+			blendColor = textureLoad(colorTexture, tex + north, 0).xyz;
+		} else {
+			blendColor = textureLoad(colorTexture, tex - north, 0).xyz;
+		}
+	} else {
+		if (edge.positive) {
+			blendColor = textureLoad(colorTexture, tex + east, 0).xyz;
+		} else {
+			blendColor = textureLoad(colorTexture, tex - east, 0).xyz;
+		}
+	}
+	return mix(color, blendColor, blendFactor(adj, dia));
+}
+
 @fragment
 fn postFragment(
 	@builtin(position) fragment: vec4f,
 	@location(0) position: vec4f
 ) -> @location(0) vec4f {
 	let tex = vec2u(fragment.xy);
-	let color = textureLoad(colorTexture, tex, 0).xyz;
 
-	// let sample = sampleLum(tex);
-	// if (sample.range > max(fxaaRangeThreshold, sample.max * fxaaRelativeThreshold)) {
-	// 	return vec4f(1, sample.range, sample.range, 1);
-	// } else {
-		return vec4(
-			vignette(position.x, position.y) *
-			noise(fragment.xy) *
-			gammaCorrection(color),
-			1
-		);
-	// }
+	// Apply FXAA
+	let color = fxaaColor(tex);
+	// let color = textureLoad(colorTexture, tex, 0).xyz;
+	return vec4(
+		vignette(position.x, position.y) *
+		noise(fragment.xy) *
+		gammaCorrection(color),
+		1
+	);
 }

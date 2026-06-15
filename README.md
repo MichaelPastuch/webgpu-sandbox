@@ -28,7 +28,7 @@ Quaternion rotations:
 
 Post processing & tricks:
 
-[Nvidia - FXAA](https://catlikecoding.com/unity/tutorials/advanced-rendering/fxaa/)
+[Nvidia - FXAA](https://catlikecoding.com/unity/tutorials/custom-srp/fxaa/)
 
 [Valve - VR & aliasing problems](https://gdcvault.com/play/1021771) - Aliasing at around 29:00
 
