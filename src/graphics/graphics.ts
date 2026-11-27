@@ -1,6 +1,6 @@
 import { DEG_TO_RAD, HALF_PI } from "../constants";
 import { ScreenQuad } from "../engine/screenQuad";
-import { type IGpu, type IGpuBindGroup, type IGpuBindGroupLayout, type IGpuBuffer, type IGpuCanvasContext, type IGpuDevice, type IGpuPipelineLayout, type IGpuRenderPipeline, type IGpuShaderModule, type IGpuTexture, type TCanvasFormat } from "../interface";
+import { type IGpu, type IGpuBindGroup, type IGpuBindGroupLayout, type IGpuBuffer, type IGpuCanvasContext, type IGpuDevice, type IGpuPipelineLayout, type IGpuRenderPipeline, type IGpuSampler, type IGpuShaderModule, type IGpuTexture, type TCanvasFormat } from "../interface";
 import { Light } from "../lights/light";
 import { Circle } from "../models/circle";
 import { Cuboid } from "../models/cuboid";
@@ -50,7 +50,7 @@ export class Graphics {
 
 	public readonly camera: Camera;
 	private readonly globalBindGroup: IGpuBindGroup;
-	// private readonly basicSampler: IGpuSampler;
+	private readonly basicSampler: IGpuSampler;
 
 	private readonly screenQuad: ScreenQuad;
 
@@ -136,7 +136,7 @@ export class Graphics {
 		this.module = this.device.createShaderModule({
 			code: shaders
 		});
-		// this.basicSampler = device.createSampler();
+		this.basicSampler = device.createSampler();
 
 		// Bind global data for vertex/fragment shader usage
 		const globalBindGroupLayout = this.device.createBindGroupLayout({
@@ -179,6 +179,10 @@ export class Graphics {
 		this.postBindGroupLayout = this.device.createBindGroupLayout({
 			entries: [{
 				binding: 0,
+				visibility: GPUShaderStage.FRAGMENT,
+				sampler: { type: "non-filtering" }
+			}, {
+				binding: 1,
 				visibility: GPUShaderStage.FRAGMENT,
 				texture: { sampleType: "unfilterable-float" }
 			}, {
@@ -458,6 +462,9 @@ export class Graphics {
 				layout: this.postBindGroupLayout,
 				entries: [{
 					binding: 0,
+					resource: this.basicSampler
+				}, {
+					binding: 1,
 					resource: this.postColor
 				}, {
 					binding: 2,
