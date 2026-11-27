@@ -28,6 +28,10 @@ struct VertexOut {
 	@location(2) color: vec3f
 }
 
+fn rand(input: vec2f) -> f32 {
+	return fract(sin(dot(input, vec2f(41.833, 97.9797))) * 159233.67567);
+}
+
 const noiseFract = 252.0 / 255.0;
 const noiseScale = (1.0 - noiseFract) * 2.0;
 
@@ -197,7 +201,9 @@ fn pointLightFragment(
 }
 
 // Post shaders and bindings
-@group(0) @binding(0) var colorTexture: texture_2d<f32>;
+
+@group(0) @binding(0) var basicSampler: sampler;
+@group(0) @binding(1) var colorTexture: texture_2d<f32>;
 // gColor again
 @group(0) @binding(2) var lumTexture: texture_2d<f32>;
 
@@ -212,18 +218,11 @@ fn vignette(clipX: f32, clipY: f32) -> f32 {
 	return smoothstep(3.0, 1.0, clipX * clipX + clipY * clipY);
 }
 
-fn rand(input: vec2f) -> f32 {
-	return fract(sin(dot(input, vec2f(41.833, 97.9797))) * 159233.67567);
-}
-
 // Higher quality with lower thresholds
 const fxaaRangeThreshold = 0.0833;
 // const fxaaRangeThreshold = 0.0625;
 const fxaaRelativeThreshold = 0.166;
 // const fxaaRelativeThreshold = 0.125;
-
-const north = vec2u(0, 1);
-const east = vec2u(1, 0);
 
 fn loadLum(tex: vec2u) -> f32 {
 	// return textureLoad(lumTexture, tex, 0).w;
@@ -231,7 +230,7 @@ fn loadLum(tex: vec2u) -> f32 {
 	return getLum(textureLoad(colorTexture, tex, 0).xyz);
 }
 
-// Adjacent
+// Adjacent texels
 struct Lum {
 	m: f32, n: f32, e: f32, s: f32, w: f32,
 	min: f32, max: f32, range: f32
@@ -239,10 +238,10 @@ struct Lum {
 fn sampleLum(color: vec3f, tex: vec2u) -> Lum {
 	var lum = Lum(
 		getLum(color),
-		loadLum(tex + north),
-		loadLum(tex + east),
-		loadLum(tex - north),
-		loadLum(tex - east),
+		loadLum(vec2u(tex.x, tex.y + 1)),
+		loadLum(vec2u(tex.x + 1, tex.y)),
+		loadLum(vec2u(tex.x, tex.y - 1)),
+		loadLum(vec2u(tex.x - 1, tex.y)),
 		0, 0, 0
 	);
 	lum.min = min(lum.m, min(lum.n, min(lum.e, min(lum.s, lum.w))));
@@ -251,32 +250,32 @@ fn sampleLum(color: vec3f, tex: vec2u) -> Lum {
 	return lum;
 }
 
-// Diagonal
+// Diagonal texels
 struct LumDiag {
 	ne: f32, se: f32, sw: f32, nw: f32
 }
 fn sampleLumDiag(tex: vec2u) -> LumDiag {
 	return LumDiag(
-		loadLum(tex + north + east),
-		loadLum(tex - north + east),
-		loadLum(tex - north - east),
-		loadLum(tex + north - east)
+		loadLum(vec2u(tex.x + 1, tex.y + 1)),
+		loadLum(vec2u(tex.x - 1, tex.y + 1)),
+		loadLum(vec2u(tex.x - 1, tex.y - 1)),
+		loadLum(vec2u(tex.x + 1, tex.y - 1))
 	);
 }
 
 // Prioritise adjacent fragments over diagonal fragments
-fn blendFactor(adj: Lum, dia: LumDiag) -> f32 {
+fn subBlendFactor(adj: Lum, dia: LumDiag) -> f32 {
 	let avg = (
 		2 * (adj.n + adj.e + adj.s + adj.w)
 		+ dia.ne + dia.se + dia.sw + dia.nw
 	) / 12.0;
-	// let factor = smoothstep(0, 1, saturate(abs(avg - adj.m) / adj.range));
 	let factor = smoothstep(0, 1, abs(avg - adj.m) / adj.range);
 	return factor * factor;
 }
 
 struct Edge {
-	horizontal: bool, positive: bool
+	horizontal: bool, positive: bool,
+	gradient: f32, opposite: f32
 }
 fn horizontal(adj: Lum, dia: LumDiag) -> bool {
 	let horizontal =
@@ -289,44 +288,64 @@ fn horizontal(adj: Lum, dia: LumDiag) -> bool {
 		abs(dia.se + dia.sw - 2.0 * adj.s);
 	return horizontal >= vertical;
 }
+fn buildEdge(adj: Lum, dia: LumDiag) -> Edge {
+	let isHorizontal = horizontal(adj, dia);
+	var lumP: f32;
+	var lumN: f32;
+	if (isHorizontal) {
+		lumP = adj.n;
+		lumN = adj.s;
+	} else {
+		lumP = adj.e;
+		lumN = adj.w;
+	}
+	let diffP = abs(lumP - adj.m);
+	let diffN = abs(lumN - adj.m);
+	if (diffP < diffN) {
+		return Edge(isHorizontal, false, diffN, lumN);
+	} else {
+		return Edge(isHorizontal, true, diffP, lumP);
+	}
+}
 
+// fn edgeBlendFactor(adj: Lum, dia: LumDiag, edge: Edge, tex: vec2u) -> f32 {
+// 	return edge.gradient;
+// }
+
+// fn fxaaColor(tex: vec2u, texUv: vec2f) -> vec3f {
 fn fxaaColor(tex: vec2u) -> vec3f {
 	let color = textureLoad(colorTexture, tex, 0).xyz;
 	let adj = sampleLum(color, tex);
 	if (adj.range < max(fxaaRangeThreshold, adj.max * fxaaRelativeThreshold)) {
+		// return vec3f(0, 0, 0);
 		return color;
 	}
 	let dia = sampleLumDiag(tex);
-	var edge = Edge(
-		horizontal(adj, dia),
-		true
-	);
-	var lumaP: f32;
-	var lumaN: f32;
-	if (edge.horizontal) {
-		lumaP = adj.n;
-		lumaN = adj.s;
-	} else {
-		lumaP = adj.e;
-		lumaN = adj.w;
-	}
-	edge.positive = (abs(lumaP - adj.m) > abs(lumaN - adj.m));
-	// TODO 3.1 Edge Luma
+	let edge = buildEdge(adj, dia);
+
+	// 3.2 Edge Luma tracing
+	// let edgeBf = edgeBlendFactor(adj, dia, edge, tex);
+	// return vec3f(1, edgeBf, edgeBf);
+
+	// Subpixel blend
+	let subBf = subBlendFactor(adj, dia);
 	var blendColor: vec3f;
 	if (edge.horizontal) {
 		if (edge.positive) {
-			blendColor = textureLoad(colorTexture, tex + north, 0).xyz;
+			blendColor = textureLoad(colorTexture, vec2u(tex.x, tex.y + 1), 0).xyz;
 		} else {
-			blendColor = textureLoad(colorTexture, tex - north, 0).xyz;
+			blendColor = textureLoad(colorTexture, vec2u(tex.x, tex.y - 1), 0).xyz;
 		}
 	} else {
 		if (edge.positive) {
-			blendColor = textureLoad(colorTexture, tex + east, 0).xyz;
+			blendColor = textureLoad(colorTexture, vec2u(tex.x + 1, tex.y), 0).xyz;
 		} else {
-			blendColor = textureLoad(colorTexture, tex - east, 0).xyz;
+			blendColor = textureLoad(colorTexture, vec2u(tex.x - 1, tex.y), 0).xyz;
 		}
 	}
-	return mix(color, blendColor, blendFactor(adj, dia));
+
+	return mix(color, blendColor, subBf);
+	// return mix(color, blendColor, max(edgeBf, subBf));
 }
 
 @fragment
@@ -334,10 +353,15 @@ fn postFragment(
 	@builtin(position) fragment: vec4f,
 	@location(0) position: vec4f
 ) -> @location(0) vec4f {
+	// Pixel coords
 	let tex = vec2u(fragment.xy);
+	// Texture uv coords
+	// let texUv = vec2f(0.5 * (position.x + 1), -0.5 * (position.y - 1));
 
-	// Apply FXAA
 	let color = fxaaColor(tex);
+
+	// let color = textureSample(colorTexture, basicSampler, texUv).xyz;
+
 	// let color = textureLoad(colorTexture, tex, 0).xyz;
 	return vec4(
 		vignette(position.x, position.y) *
