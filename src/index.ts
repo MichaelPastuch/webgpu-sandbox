@@ -41,8 +41,6 @@ document.addEventListener("DOMContentLoaded", () => {
 					// TODO Convert debug controls into mithril components, submit changes to engine
 					engine.debugControls(debug);
 				}
-
-				// engine.render();
 				engine.run();
 			});
 	} else {

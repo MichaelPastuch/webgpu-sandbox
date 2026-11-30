@@ -2,10 +2,10 @@ import { DEG_TO_RAD, HALF_PI } from "../constants";
 import { Graphics } from "../graphics/graphics";
 import { UserCamera } from "../graphics/userCamera";
 import type { IGpu } from "../interface";
+import type { Light } from "../lights/light";
 import { OrbitLight } from "../lights/orbitLight";
 import { Time, TimeManager } from "../time";
 import { RollingAverage } from "../utils";
-import { Vector3 } from "../vector/vector3";
 import { widget, widgetBox } from "./debug";
 import { Input, Keybind } from "./input";
 
@@ -25,6 +25,7 @@ export class Engine {
 		return this.frameScaleAvg.average;
 	}
 
+	private readonly directionalLight: Light;
 	private readonly orbitLights: OrbitLight[] = [];
 
 	private constructor(
@@ -61,29 +62,16 @@ export class Engine {
 			}
 		});
 
-		const firstLight = this.graphics.lights[0];
-		if (firstLight != null) {
-			// Orbit lights around scene
-			this.orbitLights.push(new OrbitLight(
-				firstLight,
-				-1, 0, -1,
-				1, 3, 0
-			));
-		}
-		const secondLight = this.graphics.lights[1];
-		if (secondLight != null) {
-			this.orbitLights.push(new OrbitLight(
-				secondLight,
-				1, 0, 1,
-				-2, 1, Math.PI
-			));
-		}
-
-		// Initialise graphics
-		this.graphics.setAmbientColor(0.15, 0.15, 0.15);
+		// Can be updated by debug overlay
+		this.directionalLight = this.graphics.createLight()
+			// Position repurposed as direction
+			.position(0.2, 0.8, -1)
+			.color(0.15, 0.15, 0.15)
+			.writeBuffer();
 	}
 
 	public run() {
+		// Initialise graphics
 
 		// Move camera with user input
 		const userCamera = new UserCamera(
@@ -91,6 +79,46 @@ export class Engine {
 			1, 1, -4,
 			HALF_PI * 0.9, -HALF_PI * 0.8, 6
 		);
+
+		const directionalLights: Light[] = [
+			this.directionalLight,
+			// this.graphics.createLight()
+			// 	.position(0.5, 0.5, -0.5)
+			// 	.color(0.6, 0.3, 0)
+			// 	.writeBuffer()
+		];
+
+		// Animate two orbital lights
+		const firstLight = this.graphics.createLight();
+		this.orbitLights.push(new OrbitLight(
+			firstLight,
+			-1, 0, -1,
+			1, 3, 0
+		));
+		const secondLight = this.graphics.createLight()
+			.color(1, 1, 0.6)
+			.range(5);
+		this.orbitLights.push(new OrbitLight(
+			secondLight,
+			1, 0, 1,
+			-2, 1, Math.PI
+		));
+
+		const pointLights: Light[] = [
+			firstLight,
+			secondLight,
+			// Static
+			this.graphics.createLight()
+				.position(6, 0.5, -6)
+				.color(0.8, 0.2, 0.2)
+				.range(12)
+				.writeBuffer(),
+			this.graphics.createLight()
+				.position(-6, 0.5, 6)
+				.color(0.2, 0.2, 0.8)
+				.range(12)
+				.writeBuffer()
+		];
 
 		let pause = false;
 		// Update sim
@@ -134,7 +162,7 @@ export class Engine {
 			}
 
 			// Draw results
-			this.graphics.render();
+			this.graphics.render(directionalLights, pointLights);
 
 			// Await next browser frame
 			requestAnimationFrame(frame);
@@ -145,15 +173,6 @@ export class Engine {
 		TimeManager.engineUpdate = performance.now();
 		// Start render loop
 		requestAnimationFrame(frame);
-	}
-
-	/** 1 frame render, useful for debugging shaders */
-	public render() {
-		this.graphics.camera.updateViewOrbital(
-			Vector3.unmapped(), 5, HALF_PI, -HALF_PI
-		);
-		this.graphics.camera.writeBuffer();
-		this.graphics.render();
 	}
 
 	public debugControls(mount: HTMLElement) {
@@ -174,11 +193,11 @@ export class Engine {
 		// 1 / 100 * 100
 		const scalar = 0.0001;
 		const updateAmbient = () => {
-			this.graphics.setAmbientColor(
+			this.directionalLight.color(
 				redMul * brightness * scalar,
 				greenMul * brightness * scalar,
 				blueMul * brightness * scalar
-			);
+			).writeBuffer();
 		}
 		updateAmbient();
 		camBox.append(widget({
@@ -219,7 +238,7 @@ export class Engine {
 		mount.append(globalHeading);
 		mount.append(camBox);
 
-		// Enable light control
+		// Enable orbit light controls
 		const lightBox = widgetBox();
 
 		lightBox.append(widget({

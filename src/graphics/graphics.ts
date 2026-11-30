@@ -58,11 +58,8 @@ export class Graphics {
 	private readonly models: Model[];
 	private readonly forwardPipeline: IGpuRenderPipeline;
 
-	// Light objects
-	private readonly directionalLight: Light;
-	// TODO Point and spot light models
-	public readonly lights: Light[];
 
+	private readonly lightBindGroupLayout: IGpuBindGroupLayout;
 	private readonly deferredBindGroupLayout: IGpuBindGroupLayout;
 	private deferredBindGroup!: IGpuBindGroup;
 	private readonly deferredPipelineLayout: IGpuPipelineLayout;
@@ -154,7 +151,7 @@ export class Graphics {
 				buffer: { type: "uniform" }
 			}]
 		});
-		const lightBindGroupLayout = this.device.createBindGroupLayout({
+		this.lightBindGroupLayout = this.device.createBindGroupLayout({
 			entries: [{
 				binding: 0,
 				visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
@@ -332,36 +329,12 @@ export class Graphics {
 		});
 
 		// Deferred pass - Draw lights using gBuffer
-
-		// Engine initialises & calls writeBuffer
-		this.directionalLight = new Light(this.device, this.camera.viewMatrix, lightBindGroupLayout)
-			// Position repurposed as direction
-			.position(0.2, 0.8, -1);
-		// Full-screen point lights
-		this.lights = [
-			// Engine wraps with PointLight & calls writeBuffer
-			new Light(this.device, this.camera.viewMatrix, lightBindGroupLayout),
-			new Light(this.device, this.camera.viewMatrix, lightBindGroupLayout)
-				.color(1, 1, 0.6)
-				.range(5),
-			// Static
-			new Light(this.device, this.camera.viewMatrix, lightBindGroupLayout)
-				.position(6, 0.5, -6)
-				.color(0.8, 0.2, 0.2)
-				.range(12)
-				.writeBuffer(),
-			new Light(this.device, this.camera.viewMatrix, lightBindGroupLayout)
-				.position(-6, 0.5, 6)
-				.color(0.2, 0.2, 0.8)
-				.range(12)
-				.writeBuffer()
-		];
 		this.deferredPipelineLayout = this.device.createPipelineLayout({
 			bindGroupLayouts: [
 				globalBindGroupLayout,
 				this.camera.bindGroupLayout,
 				this.deferredBindGroupLayout,
-				lightBindGroupLayout
+				this.lightBindGroupLayout
 			]
 		});
 		this.directionalLightPipeline = this.createDeferredPipeline(
@@ -404,6 +377,10 @@ export class Graphics {
 				}]
 			}
 		});
+	}
+
+	public createLight() {
+		return new Light(this.device, this.camera.viewMatrix, this.lightBindGroupLayout);
 	}
 
 	public resize(width: number, height: number) {
@@ -474,10 +451,8 @@ export class Graphics {
 		}
 	}
 
+	/** @deprecated Use a directional light */
 	public setAmbientColor(red: number, green: number, blue: number) {
-		this.directionalLight.color(red, green, blue)
-			.writeBuffer();
-		// TODO Retire
 		this.#amblentColor.set(red, green, blue);
 		this.device.queue.writeBuffer(
 			this.#ambientBuffer, 0,
@@ -486,7 +461,7 @@ export class Graphics {
 	}
 
 	// TODO Scenegraph system
-	public render() {
+	public render(directionalLights: Light[], pointLights: Light[]) {
 		// Assemble GPU work batch
 		const commandEncoder = this.device.createCommandEncoder();
 
@@ -536,14 +511,16 @@ export class Graphics {
 		deferredPassEncoder.setBindGroup(1, this.camera.bindGroup);
 		deferredPassEncoder.setBindGroup(2, this.deferredBindGroup);
 
-		// Draw directional ambient light
+		// Draw directional ambient lights
 		deferredPassEncoder.setPipeline(this.directionalLightPipeline);
-		deferredPassEncoder.setBindGroup(3, this.directionalLight.bindGroup);
-		this.screenQuad.draw(deferredPassEncoder);
+		for (const light of directionalLights) {
+			deferredPassEncoder.setBindGroup(3, light.bindGroup);
+			this.screenQuad.draw(deferredPassEncoder);
+		}
 
 		// Draw full-screen point lights
 		deferredPassEncoder.setPipeline(this.pointLightPipeline);
-		for (const light of this.lights) {
+		for (const light of pointLights) {
 			deferredPassEncoder.setBindGroup(3, light.bindGroup);
 			// TODO Draw point lights within range circles
 			this.screenQuad.draw(deferredPassEncoder);
