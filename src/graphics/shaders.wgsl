@@ -1,6 +1,12 @@
 // Global bindings
 
-@group(0) @binding(0) var<uniform> ambient: vec3f;
+struct Globals {
+	frame: f32,
+	random: f32,
+	width: f32,
+	height: f32
+}
+@group(0) @binding(0) var<uniform> globals: Globals;
 
 struct View {
 	view: mat4x4f,
@@ -37,7 +43,7 @@ const noiseScale = (1.0 - noiseFract) * 2.0;
 
 // Scaled noise for given fragment xy position
 fn noise(frag2d: vec2f) -> f32 {
-	return noiseFract + noiseScale * rand(frag2d.xy * 0.67);
+	return noiseFract + noiseScale * rand(frag2d.xy * 0.67 * globals.random);
 }
 
 // Could also just use green
@@ -202,10 +208,10 @@ fn pointLightFragment(
 
 // Post shaders and bindings
 
-@group(0) @binding(0) var basicSampler: sampler;
-@group(0) @binding(1) var colorTexture: texture_2d<f32>;
+@group(1) @binding(0) var basicSampler: sampler;
+@group(1) @binding(1) var colorTexture: texture_2d<f32>;
 // gColor again
-@group(0) @binding(2) var lumTexture: texture_2d<f32>;
+@group(1) @binding(2) var lumTexture: texture_2d<f32>;
 
 // const gamma = 2.2;
 const gamma = 1.4;

@@ -7,7 +7,7 @@ import { Cuboid } from "../models/cuboid";
 import type { Model } from "../models/model";
 import { Rectangle } from "../models/rectangle";
 import { Triangle } from "../models/trangle";
-import { Vector3 } from "../vector/vector3";
+import { Vector4 } from "../vector/vector4";
 import { Camera } from "./camera";
 import shaders from "./shaders.wgsl";
 
@@ -30,6 +30,7 @@ export class Graphics {
 
 	private readonly module: IGpuShaderModule;
 
+	private frame: number = 0;
 	private width: number = 0;
 	private height: number = 0;
 	private get aspect() {
@@ -44,9 +45,9 @@ export class Graphics {
 	private readonly postColorFormat = "rgb10a2unorm";
 	private postColor!: IGpuTexture;
 
-	readonly #ambientBuffer: IGpuBuffer;
-	readonly #ambientData = new ArrayBuffer(Vector3.byteLength);
-	readonly #amblentColor = new Vector3(this.#ambientData, 0);
+	readonly #globalBuffer: IGpuBuffer;
+	readonly #globalData = new ArrayBuffer(Vector4.byteLength);
+	readonly #globalVals = new Vector4(this.#globalData, 0);
 
 	public readonly camera: Camera;
 	private readonly globalBindGroup: IGpuBindGroup;
@@ -57,7 +58,6 @@ export class Graphics {
 	// Scene models
 	private readonly models: Model[];
 	private readonly forwardPipeline: IGpuRenderPipeline;
-
 
 	private readonly lightBindGroupLayout: IGpuBindGroupLayout;
 	private readonly deferredBindGroupLayout: IGpuBindGroupLayout;
@@ -190,15 +190,15 @@ export class Graphics {
 		});
 
 		// Assemble ambient colour buffer & bindings
-		this.#ambientBuffer = this.device.createBuffer({
-			size: this.#ambientData.byteLength,
+		this.#globalBuffer = this.device.createBuffer({
+			size: this.#globalData.byteLength,
 			usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.UNIFORM
 		});
 		this.globalBindGroup = this.device.createBindGroup({
 			layout: globalBindGroupLayout,
 			entries: [{
 				binding: 0,
-				resource: { buffer: this.#ambientBuffer }
+				resource: { buffer: this.#globalBuffer }
 			}]
 		});
 
@@ -347,6 +347,7 @@ export class Graphics {
 		// Post pass - finalise frame for display
 		this.postPipelineLayout = this.device.createPipelineLayout({
 			bindGroupLayouts: [
+				globalBindGroupLayout,
 				this.postBindGroupLayout
 			]
 		});
@@ -388,6 +389,8 @@ export class Graphics {
 		if (this.width !== width || this.height !== height) {
 			this.width = width;
 			this.height = height;
+			this.#globalVals._[2] = this.width;
+			this.#globalVals._[3] = this.height;
 			this.canvas.width = this.width;
 			this.canvas.height = this.height;
 			// Update projection matrix
@@ -451,17 +454,16 @@ export class Graphics {
 		}
 	}
 
-	/** @deprecated Use a directional light */
-	public setAmbientColor(red: number, green: number, blue: number) {
-		this.#amblentColor.set(red, green, blue);
-		this.device.queue.writeBuffer(
-			this.#ambientBuffer, 0,
-			this.#ambientData, 0, this.#ambientData.byteLength
-		);
-	}
-
 	// TODO Scenegraph system
 	public render(directionalLights: Light[], pointLights: Light[]) {
+		// Update frame globals
+		this.#globalVals._[0] = ++this.frame;
+		this.#globalVals._[1] = Math.random();
+		this.device.queue.writeBuffer(
+			this.#globalBuffer, 0,
+			this.#globalData, 0, this.#globalData.byteLength
+		);
+
 		// Assemble GPU work batch
 		const commandEncoder = this.device.createCommandEncoder();
 
@@ -537,7 +539,8 @@ export class Graphics {
 			}]
 		});
 		postPassEncoder.setPipeline(this.postPipeline);
-		postPassEncoder.setBindGroup(0, this.postBindGroup);
+		postPassEncoder.setBindGroup(0, this.globalBindGroup);
+		postPassEncoder.setBindGroup(1, this.postBindGroup);
 		this.screenQuad.draw(postPassEncoder);
 
 		postPassEncoder.end();
@@ -545,5 +548,4 @@ export class Graphics {
 		// Submit commands to GPU
 		this.device.queue.submit([commandEncoder.finish()]);
 	}
-
 }
